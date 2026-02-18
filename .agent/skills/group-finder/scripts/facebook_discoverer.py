@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
 """
-Facebook group discovery via Playwright + stealth.
+Facebook group discovery via browser automation.
 
-Uses browser automation with anti-detection measures to search
-Facebook for groups matching a business niche and location.
+Simple approach: go to Facebook Groups search, enter queries,
+scroll through results, parse 3 key fields per group:
+  1. Public / Private
+  2. Member count
+  3. Posts per day (activity)
 
-IMPORTANT: Requires Facebook session cookies (c_user + xs).
-See references/anti-ban-guide.md for cookie extraction instructions.
+Requires Facebook session cookies (c_user + xs).
 """
 
 import asyncio
 import json
 import os
 import re
-import time
 import random
 import logging
 from dataclasses import dataclass, asdict
@@ -25,8 +26,9 @@ import click
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger(__name__)
 
+
 # ---------------------------------------------------------------------------
-# Data model
+# Data model (only what Facebook search actually shows)
 # ---------------------------------------------------------------------------
 
 @dataclass
@@ -36,7 +38,9 @@ class FacebookGroup:
     url: str = ""
     description: str = ""
     members: Optional[int] = None
-    privacy: str = "unknown"
+    privacy: str = "unknown"           # "public" or "private"
+    posts_per_day: Optional[int] = None
+    posts_per_day_text: str = ""       # Raw: "90+ posts a day"
     discovered_via: str = "facebook_search"
     niche_relevance: float = 0.0
     location_match: bool = False
@@ -44,45 +48,25 @@ class FacebookGroup:
 
 
 # ---------------------------------------------------------------------------
-# Anti-ban configuration
+# Rate limits (conservative to avoid bans)
 # ---------------------------------------------------------------------------
 
-# Conservative rate limits to minimize ban risk
 RATE_LIMITS = {
-    "page_load_delay_min": 5.0,    # seconds between page loads
+    "page_load_delay_min": 5.0,
     "page_load_delay_max": 12.0,
     "scroll_delay_min": 1.5,
     "scroll_delay_max": 4.0,
-    "typing_delay_min": 0.05,      # seconds between keystrokes
-    "typing_delay_max": 0.15,
-    "max_searches_per_session": 30,
-    "max_scrolls_per_search": 8,
-    "session_rest_hours": 4,
+    "max_searches_per_session": 50,
+    "max_scrolls_per_search": 20,
 }
 
 
 async def human_delay(min_s: float = 1.0, max_s: float = 3.0):
-    """Simulate human-like random delay."""
+    """Random delay with occasional longer pauses."""
     delay = random.uniform(min_s, max_s)
-    # 10% chance of a longer pause (simulating distraction)
     if random.random() < 0.1:
         delay += random.uniform(3.0, 8.0)
     await asyncio.sleep(delay)
-
-
-async def human_type(page, selector: str, text: str):
-    """Type text with human-like delays between keystrokes."""
-    element = page.locator(selector)
-    await element.click()
-    await asyncio.sleep(random.uniform(0.3, 0.8))
-    for char in text:
-        await element.type(char, delay=random.uniform(
-            RATE_LIMITS["typing_delay_min"] * 1000,
-            RATE_LIMITS["typing_delay_max"] * 1000,
-        ))
-        # Occasional longer pause between words
-        if char == " " and random.random() < 0.3:
-            await asyncio.sleep(random.uniform(0.2, 0.5))
 
 
 # ---------------------------------------------------------------------------
@@ -94,14 +78,13 @@ def load_cookies(cookies_path: str) -> list[dict]:
     with open(cookies_path) as f:
         cookies = json.load(f)
 
-    # Validate required cookies
     cookie_names = {c.get("name", "") for c in cookies}
     required = {"c_user", "xs"}
     missing = required - cookie_names
     if missing:
         raise ValueError(
             f"Missing required Facebook cookies: {missing}. "
-            "See references/anti-ban-guide.md for cookie extraction instructions."
+            "Need c_user + xs cookies from a logged-in Facebook session."
         )
     return cookies
 
@@ -123,11 +106,22 @@ def cookies_to_playwright(cookies: list[dict]) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
-# Facebook group search scraper
+# Main scraper
 # ---------------------------------------------------------------------------
 
 class FacebookGroupScraper:
-    """Scrape Facebook group search results using Playwright + stealth."""
+    """
+    Simple Facebook group search scraper.
+
+    Algorithm:
+    1. Log in with cookies
+    2. For each search query:
+       a. Go to facebook.com/groups/search/groups_home/?q=QUERY
+       b. Scroll down, collecting results
+       c. Parse: name, url, public/private, members, posts/day
+    3. Deduplicate by URL
+    4. Return all groups
+    """
 
     def __init__(self, cookies_path: str, proxy: str = None, headless: bool = True):
         self.cookies_path = cookies_path
@@ -136,14 +130,13 @@ class FacebookGroupScraper:
         self.search_count = 0
 
     async def _setup_browser(self):
-        """Initialize Playwright browser with stealth measures."""
+        """Initialize browser with stealth measures."""
         try:
             from playwright.async_api import async_playwright
             from playwright_stealth import stealth_async
         except ImportError:
             raise ImportError(
-                "Facebook scraping requires playwright and playwright-stealth.\n"
-                "Install: pip install playwright playwright-stealth && python -m playwright install chromium"
+                "Requires: pip install playwright playwright-stealth && python -m playwright install chromium"
             )
 
         self.playwright = await async_playwright().start()
@@ -178,112 +171,220 @@ class FacebookGroupScraper:
         await self.page.goto("https://www.facebook.com/", wait_until="networkidle")
         await asyncio.sleep(random.uniform(2, 4))
 
-        # Check if logged in
         if "login" in self.page.url.lower():
-            raise RuntimeError("Facebook login failed — cookies may be expired. Extract fresh cookies.")
+            raise RuntimeError("Facebook login failed — cookies may be expired.")
 
-        logger.info("Facebook login verified successfully")
+        logger.info("Facebook login OK")
 
-    async def _search_groups(self, query: str) -> list[FacebookGroup]:
-        """Search Facebook for groups matching the query."""
+    async def _search_one_query(self, query: str, locale: str = "") -> list[FacebookGroup]:
+        """
+        Search one query on Facebook Groups search page.
+
+        Goes to: facebook.com/groups/search/groups_home/?q=QUERY&locale=LOCALE
+        Scrolls and collects all group cards.
+        """
         if self.search_count >= RATE_LIMITS["max_searches_per_session"]:
             logger.warning("Max searches per session reached, stopping")
             return []
 
-        groups: dict[str, FacebookGroup] = {}
-        search_url = f"https://www.facebook.com/search/groups/?q={quote_plus(query)}"
+        locale_param = f"&locale={locale}" if locale else ""
+        search_url = f"https://www.facebook.com/groups/search/groups_home/?q={quote_plus(query)}{locale_param}"
 
-        logger.info(f"Searching Facebook groups: {query}")
+        logger.info(f"  Searching: {query}" + (f" [{locale}]" if locale else ""))
         await human_delay(RATE_LIMITS["page_load_delay_min"], RATE_LIMITS["page_load_delay_max"])
 
         try:
             await self.page.goto(search_url, wait_until="networkidle")
             await asyncio.sleep(random.uniform(2, 5))
         except Exception as e:
-            logger.error(f"Failed to load search page: {e}")
+            logger.error(f"  Failed to load search page: {e}")
             return []
 
         self.search_count += 1
 
-        # Scroll to load more results
+        # Scroll and collect results
+        collected: dict[str, FacebookGroup] = {}
+        no_new_count = 0
+
         for scroll_i in range(RATE_LIMITS["max_scrolls_per_search"]):
-            # Parse current results
             try:
                 content = await self.page.content()
-                new_groups = self._parse_group_results(content, query)
+                new_groups = self._parse_group_cards(content)
+
+                added = 0
                 for g in new_groups:
-                    if g.url not in groups:
-                        groups[g.url] = g
+                    if g.url not in collected:
+                        collected[g.url] = g
+                        added += 1
+
+                if added == 0:
+                    no_new_count += 1
+                    # Stop early if 3 scrolls in a row found nothing new
+                    if no_new_count >= 3:
+                        logger.info(f"  No new results after {scroll_i + 1} scrolls, stopping early")
+                        break
+                else:
+                    no_new_count = 0
+
             except Exception as e:
-                logger.warning(f"Parse error on scroll {scroll_i}: {e}")
+                logger.warning(f"  Parse error on scroll {scroll_i}: {e}")
 
             # Scroll down
             await self.page.evaluate("window.scrollBy(0, window.innerHeight * 0.8)")
-            await human_delay(
-                RATE_LIMITS["scroll_delay_min"],
-                RATE_LIMITS["scroll_delay_max"],
-            )
+            await human_delay(RATE_LIMITS["scroll_delay_min"], RATE_LIMITS["scroll_delay_max"])
 
-            # Random mouse movement
-            await self._random_mouse_move()
+            # Random mouse movement (anti-detection)
+            x = random.randint(100, 1200)
+            y = random.randint(100, 600)
+            await self.page.mouse.move(x, y)
+            await asyncio.sleep(random.uniform(0.1, 0.3))
 
-        logger.info(f"  Found {len(groups)} groups for '{query}'")
-        return list(groups.values())
+        logger.info(f"  Found {len(collected)} groups for '{query}'")
+        return list(collected.values())
 
-    def _parse_group_results(self, html: str, query: str) -> list[FacebookGroup]:
-        """Parse Facebook group search results from HTML."""
+    def _parse_group_cards(self, html: str) -> list[FacebookGroup]:
+        """
+        Parse Facebook group search results HTML.
+
+        Each group card shows:
+          Group Name
+          Public · 27K members · 90+ posts a day
+
+        We extract: name, url, privacy, members, posts_per_day.
+        """
         from bs4 import BeautifulSoup
         soup = BeautifulSoup(html, "html.parser")
         groups = []
+        seen_urls = set()
 
-        # Find group links
         for link in soup.find_all("a", href=True):
             href = link["href"]
             if "/groups/" not in href:
                 continue
 
-            # Extract group ID/name from URL
             match = re.search(r"/groups/([^/?#]+)", href)
             if not match:
                 continue
 
             group_slug = match.group(1)
-            if group_slug in ("discover", "feed", "create", "search"):
+            # Skip navigation/meta pages
+            if group_slug in ("discover", "feed", "create", "search",
+                              "groups_home", "search_results", "join",
+                              "notifications", "members", "about", "settings"):
                 continue
 
             canonical_url = f"https://www.facebook.com/groups/{group_slug}"
+            if canonical_url in seen_urls:
+                continue
+            seen_urls.add(canonical_url)
 
-            # Try to extract group name and metadata from surrounding elements
+            # Get the group card container
             parent = link.find_parent("div", recursive=True)
             name = ""
             description = ""
             members = None
             privacy = "unknown"
+            posts_per_day = None
+            posts_per_day_text = ""
 
             if parent:
-                # Group name is usually in a span or heading
+                text = parent.get_text(" ", strip=True)
+
+                # Name: heading or link text
                 name_el = parent.find(["h2", "h3", "span"], string=True)
                 if name_el:
                     name = name_el.get_text(strip=True)
                 elif link.get_text(strip=True):
                     name = link.get_text(strip=True)
 
-                # Look for member count
-                text = parent.get_text(" ", strip=True)
-                member_match = re.search(r"([\d,.]+[KkMm]?)\s*members?", text)
+                # --- THE 3 KEY FIELDS ---
+
+                # 1. Members: "27K members", "8.1K members", "1,700 members"
+                member_match = re.search(r"([\d,.]+\s*[KkMm]?)\s*members?", text)
                 if member_match:
                     members = self._parse_member_count(member_match.group(1))
 
-                # Privacy indicator
-                if "public" in text.lower():
+                # Also Russian: "27 тыс. участников", "1.2 млн участников"
+                if members is None:
+                    member_match_ru = re.search(
+                        r"([\d,.]+)\s*(?:тыс|млн)?\.?\s*(?:участник|член|подписчик)",
+                        text, re.I
+                    )
+                    if member_match_ru:
+                        raw = member_match_ru.group(0)
+                        num_str = member_match_ru.group(1).replace(",", ".")
+                        try:
+                            num = float(num_str)
+                            if "млн" in raw:
+                                members = int(num * 1_000_000)
+                            elif "тыс" in raw:
+                                members = int(num * 1_000)
+                            else:
+                                members = int(num)
+                        except ValueError:
+                            pass
+
+                # 2. Privacy: "Public" or "Private"
+                if re.search(r"\bpublic\b", text, re.I):
                     privacy = "public"
-                elif "private" in text.lower():
+                elif re.search(r"\bprivate\b", text, re.I):
+                    privacy = "private"
+                # Russian
+                elif re.search(r"\b(открыт|публичн)", text, re.I):
+                    privacy = "public"
+                elif re.search(r"\b(закрыт|частн)", text, re.I):
                     privacy = "private"
 
-                # Description snippet
-                desc_parts = [t for t in parent.stripped_strings if len(t) > 30]
-                if desc_parts:
-                    description = desc_parts[0][:500]
+                # 3. Posts per day: "90+ posts a day", "10+ posts a day"
+                posts_match = re.search(
+                    r"(\d+)\+?\s*posts?\s*(?:a|per)\s*day",
+                    text, re.I
+                )
+                if posts_match:
+                    posts_per_day = int(posts_match.group(1))
+                    posts_per_day_text = posts_match.group(0)
+
+                # Russian: "более 10 публикаций в день"
+                if not posts_per_day:
+                    posts_match_ru = re.search(
+                        r"(?:более\s+)?(\d+)\+?\s*(?:публикаци[йи]|постов?|записе[йи])\s*в\s*день",
+                        text, re.I
+                    )
+                    if posts_match_ru:
+                        posts_per_day = int(posts_match_ru.group(1))
+                        posts_per_day_text = posts_match_ru.group(0)
+
+                # Weekly → daily conversion: "X posts per week"
+                if not posts_per_day:
+                    weekly_match = re.search(
+                        r"(\d+)\+?\s*posts?\s*(?:a|per)\s*week",
+                        text, re.I
+                    )
+                    if weekly_match:
+                        weekly = int(weekly_match.group(1))
+                        posts_per_day = max(1, weekly // 7)
+                        posts_per_day_text = weekly_match.group(0)
+
+                # Russian weekly: "X публикаций в неделю"
+                if not posts_per_day:
+                    weekly_match_ru = re.search(
+                        r"(?:более\s+)?(\d+)\+?\s*(?:публикаци[йи]|постов?|записе[йи])\s*в\s*неделю",
+                        text, re.I
+                    )
+                    if weekly_match_ru:
+                        weekly = int(weekly_match_ru.group(1))
+                        posts_per_day = max(1, weekly // 7)
+                        posts_per_day_text = weekly_match_ru.group(0)
+
+                # Description: longest text that isn't metadata
+                for t in parent.stripped_strings:
+                    t_stripped = t.strip()
+                    if (len(t_stripped) > 30
+                            and "members" not in t_stripped.lower()
+                            and "posts a day" not in t_stripped.lower()
+                            and "участник" not in t_stripped.lower()):
+                        description = t_stripped[:500]
+                        break
 
             if not name:
                 name = group_slug.replace("-", " ").replace(".", " ").title()
@@ -294,6 +395,8 @@ class FacebookGroupScraper:
                 description=description,
                 members=members,
                 privacy=privacy,
+                posts_per_day=posts_per_day,
+                posts_per_day_text=posts_per_day_text,
                 discovered_via="facebook_search",
                 raw_snippet=description,
             ))
@@ -302,7 +405,7 @@ class FacebookGroupScraper:
 
     @staticmethod
     def _parse_member_count(text: str) -> int:
-        """Parse member count strings like '2.3K', '1.5M', '2,340'."""
+        """Parse: '2.3K' → 2300, '1.5M' → 1500000, '2,340' → 2340."""
         text = text.strip().replace(",", "")
         multiplier = 1
         if text.upper().endswith("K"):
@@ -316,64 +419,94 @@ class FacebookGroupScraper:
         except ValueError:
             return 0
 
-    async def _random_mouse_move(self):
-        """Simulate random mouse movement."""
-        x = random.randint(100, 1200)
-        y = random.randint(100, 600)
-        await self.page.mouse.move(x, y)
-        await asyncio.sleep(random.uniform(0.1, 0.3))
-
     async def discover(self, niche: str, location: str = "") -> list[FacebookGroup]:
-        """Run the full Facebook group discovery pipeline."""
+        """
+        Main entry point: search Facebook for groups.
+
+        Simply generates targeted queries → searches each one →
+        collects and deduplicates results.
+        """
         await self._setup_browser()
 
         queries = self._generate_queries(niche, location)
         all_groups: dict[str, FacebookGroup] = {}
 
-        try:
-            for qi, query in enumerate(queries, 1):
-                logger.info(f"[{qi}/{len(queries)}] Facebook search: {query}")
-                groups = await self._search_groups(query)
-                for g in groups:
-                    if g.url not in all_groups:
-                        g.niche_relevance = self._score_relevance(
-                            f"{g.name} {g.description}", niche
-                        )
-                        if location:
-                            city = location.split(",")[0].strip().lower()
-                            g.location_match = city in f"{g.name} {g.description}".lower()
-                        all_groups[g.url] = g
+        # Auto-detect locale for Cyrillic queries
+        locales = [""]
+        if re.search(r"[а-яА-ЯёЁ]", f"{niche} {location}"):
+            locales = ["ru_RU", ""]
 
-                # Longer pause between searches
-                await human_delay(
-                    RATE_LIMITS["page_load_delay_min"],
-                    RATE_LIMITS["page_load_delay_max"],
-                )
+        try:
+            for locale in locales:
+                for qi, query in enumerate(queries, 1):
+                    logger.info(f"[{qi}/{len(queries)}] Facebook Groups search:")
+                    groups = await self._search_one_query(query, locale=locale)
+
+                    # Add results (deduplicate by URL)
+                    for g in groups:
+                        if g.url not in all_groups:
+                            g.niche_relevance = self._score_relevance(
+                                f"{g.name} {g.description}", niche
+                            )
+                            if location:
+                                city = location.split(",")[0].strip().lower()
+                                g.location_match = city in f"{g.name} {g.description}".lower()
+                            all_groups[g.url] = g
+
+                    # Pause between queries
+                    await human_delay(
+                        RATE_LIMITS["page_load_delay_min"],
+                        RATE_LIMITS["page_load_delay_max"],
+                    )
+
+            logger.info(f"Total: {len(all_groups)} unique groups found")
+
         finally:
             await self.browser.close()
             await self.playwright.stop()
 
         result = list(all_groups.values())
         result.sort(key=lambda g: g.members or 0, reverse=True)
-        logger.info(f"Facebook discovery total: {len(result)} unique groups")
         return result
 
     @staticmethod
     def _generate_queries(niche: str, location: str = "") -> list[str]:
-        """Generate Facebook search queries."""
+        """
+        Generate targeted search queries.
+
+        The key insight: more precise queries = better results.
+        Facebook search works best with natural language queries.
+        """
         niche_variants = [niche]
-        # Add common synonyms
+
+        # Add synonyms for known niches
         synonyms = {
-            "dentist": ["dental", "dentistry", "dental practice"],
-            "realtor": ["real estate", "real estate agent", "realty"],
-            "chiropractor": ["chiropractic"],
-            "lawyer": ["attorney", "law firm"],
-            "plumber": ["plumbing"],
-            "accountant": ["accounting", "CPA"],
-            "veterinarian": ["vet", "veterinary"],
-            "contractor": ["construction", "remodeling"],
-            "insurance": ["insurance agent"],
+            "dentist": ["dental", "dentistry", "dental clinic", "orthodontist"],
+            "realtor": ["real estate", "real estate agent", "property", "homes"],
+            "chiropractor": ["chiropractic", "spine health"],
+            "lawyer": ["attorney", "law firm", "legal"],
+            "plumber": ["plumbing", "plumbing service"],
+            "electrician": ["electrical", "electrical contractor"],
+            "accountant": ["accounting", "CPA", "bookkeeping"],
+            "veterinarian": ["vet", "veterinary", "pet health"],
+            "contractor": ["construction", "remodeling", "renovation"],
+            "insurance": ["insurance agent", "insurance broker"],
+            "salon": ["beauty salon", "hair salon", "barbershop", "spa"],
+            "restaurant": ["restaurant owner", "food business", "cafe"],
+            "fitness": ["gym", "personal trainer", "yoga"],
+            "coaching": ["business coach", "life coach", "consulting"],
+            "marketing": ["digital marketing", "SMM", "SEO", "lead generation", "SMMA"],
+            "ai": ["artificial intelligence", "AI automation", "chatbot", "AI tools"],
+            "ecommerce": ["online store", "Shopify", "dropshipping"],
+            # Russian
+            "стоматолог": ["стоматология", "зубной врач"],
+            "риелтор": ["недвижимость", "продажа квартир"],
+            "маркетинг": ["маркетолог", "smm", "продвижение", "реклама", "таргет"],
+            "бизнес": ["предприниматель", "стартап", "малый бизнес"],
+            "фитнес": ["тренер", "спортзал"],
+            "красота": ["салон красоты", "парикмахерская", "косметология"],
         }
+
         for base, syns in synonyms.items():
             if niche.lower() in base or base in niche.lower():
                 niche_variants.extend(syns)
@@ -385,10 +518,19 @@ class FacebookGroupScraper:
                 queries.append(f"{variant} {location}")
             queries.append(variant)
 
-        return queries[:RATE_LIMITS["max_searches_per_session"]]
+        # Deduplicate while preserving order
+        seen = set()
+        unique = []
+        for q in queries:
+            if q.lower() not in seen:
+                seen.add(q.lower())
+                unique.append(q)
+
+        return unique[:RATE_LIMITS["max_searches_per_session"]]
 
     @staticmethod
     def _score_relevance(text: str, niche: str) -> float:
+        """Simple keyword-based relevance scoring."""
         text_l = text.lower()
         niche_l = niche.lower()
         if niche_l in text_l:
@@ -403,14 +545,14 @@ class FacebookGroupScraper:
 # ---------------------------------------------------------------------------
 
 @click.command()
-@click.option("--niche", required=True, help="Business niche to search for")
-@click.option("--location", default="", help="City/region to target")
-@click.option("--cookies", required=True, help="Path to Facebook cookies JSON file")
-@click.option("--proxy", default=None, help="Proxy server URL (e.g. http://user:pass@host:port)")
-@click.option("--headless/--no-headless", default=True, help="Run browser in headless mode")
+@click.option("--niche", required=True, help="Business niche (e.g. 'dentist', 'маркетинг')")
+@click.option("--location", default="", help="City/region (e.g. 'Miami', 'Дубай')")
+@click.option("--cookies", required=True, help="Path to Facebook cookies JSON")
+@click.option("--proxy", default=None, help="Proxy URL (e.g. http://user:pass@host:port)")
+@click.option("--headless/--no-headless", default=True, help="Run browser headless")
 @click.option("--output", default="facebook_results.json", help="Output file path")
 def main(niche: str, location: str, cookies: str, proxy: str, headless: bool, output: str):
-    """Discover Facebook groups for a given business niche and location."""
+    """Search Facebook Groups and extract: name, members, privacy, posts/day."""
     scraper = FacebookGroupScraper(
         cookies_path=cookies,
         proxy=proxy,
@@ -426,7 +568,8 @@ def main(niche: str, location: str, cookies: str, proxy: str, headless: bool, ou
     click.echo("\nTop 10 by members:")
     for i, g in enumerate(groups[:10], 1):
         members_str = f"{g.members:,}" if g.members else "N/A"
-        click.echo(f"  {i}. {g.name} ({members_str} members) [{g.privacy}]")
+        ppd = f", {g.posts_per_day}+ posts/day" if g.posts_per_day else ""
+        click.echo(f"  {i}. {g.name} ({members_str} members) [{g.privacy}]{ppd}")
 
 
 if __name__ == "__main__":

@@ -1,14 +1,36 @@
 {
   "_comment": "GroupFinder configuration. Copy to config.json and fill in your keys.",
 
+  "_search_engines_comment": "Serper.dev (priority), then SerpAPI, then Google CSE. Bing/DuckDuckGo/Yandex always enabled",
+  "serper": [
+    {"key": "965028dae6a7997072e1cfbeed7a15f5dc19e990", "credits_limit": 2500, "used_credits": 73},
+    {"key": "3a8c1083699e0b87fd010c20c5f60ea34d14d39a", "credits_limit": 2500, "used_credits": 68},
+    {"key": "684088a2a14ba0522d84a11ec2f9d9e86614cd0a", "credits_limit": 2500, "used_credits": 62},
+    {"key": "591b66a0eda72e57967c52a3716687ef6b0f6b52", "credits_limit": 2500, "used_credits": 13},
+    {"key": "99a3785d1dba252074543be62bd732bd161f2cf5", "credits_limit": 2500, "used_credits": 12},
+    {"key": "46fb3fc42575a4801f91f97112c6d0302659f085", "credits_limit": 2500, "used_credits": 12}
+  ],
   "serpapi_key": "",
   "google_cse_key": "",
   "google_cse_cx": "",
 
+  "_apify_comment": "Optional: Apify cloud scraping for Facebook groups. Get token at apify.com",
   "apify_token": "",
 
+  "_facebook_comment": "Facebook browser scraping: requires c_user + xs cookies",
   "facebook_cookies_path": "cookies.json",
   "facebook_headless": true,
+
+  "_telegram_comment": "Telegram discovery: requires api_id + api_hash from my.telegram.org + session file",
+  "telegram": {
+    "session_path": "",
+    "api_id": 0,
+    "api_hash": ""
+  },
+
+  "_telegram_bot_comment": "Optional: Send results to Telegram bot. Supports multiple chat_ids comma-separated",
+  "telegram_bot_token": "",
+  "telegram_chat_id": "1646823843,1734174178",
 
   "proxy": null,
   "proxy_rotation": {
@@ -28,7 +50,8 @@
     "max_results_per_query": 100,
     "deep_mode": true,
     "enrich_metadata": true,
-    "max_enrich": 50
+    "max_enrich": 50,
+    "_channels_comment": "All discovery channels used: Google (SerpAPI/CSE/Direct), Bing, DuckDuckGo, Yandex, Facebook Search, Facebook Discover, Facebook Suggested Groups, Apify, Telegram Telethon (global + contacts + directories + member overlap)"
   },
 
   "output": {

@@ -293,6 +293,145 @@ async def analyze_facebook_group(page, group_url: str, group_name: str) -> Liven
 
 
 # ---------------------------------------------------------------------------
+# Telegram group liveness analysis (via Telethon)
+# ---------------------------------------------------------------------------
+
+async def analyze_telegram_group(client, group_url: str, group_name: str) -> LivenessReport:
+    """
+    Analyze a Telegram group's liveness using Telethon API.
+
+    Fetches recent messages and calculates engagement signals.
+    """
+    from telethon.tl.types import Channel
+    from telethon.errors import (
+        FloodWaitError,
+        ChannelPrivateError,
+        ChatAdminRequiredError,
+    )
+    import datetime
+
+    report = LivenessReport(
+        group_url=group_url,
+        group_name=group_name,
+        platform="telegram",
+        scored_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    )
+
+    try:
+        # Extract username from URL
+        username = group_url.replace("https://t.me/", "").replace("http://t.me/", "").strip("/")
+        if not username:
+            report.error = "Invalid Telegram URL"
+            return report
+
+        entity = await client.get_entity(username)
+
+        # Get member count
+        if hasattr(entity, "participants_count"):
+            report.member_count = entity.participants_count or 0
+
+        # Check privacy
+        report.is_private = not getattr(entity, "username", None)
+
+        # Get description
+        if hasattr(entity, "about"):
+            description = entity.about or ""
+
+        # Fetch recent messages (last 100)
+        messages = []
+        async for msg in client.iter_messages(entity, limit=100):
+            messages.append(msg)
+
+        if not messages:
+            report.error = "No messages accessible"
+            calculate_liveness_score(report)
+            return report
+
+        # Analyze timestamps for activity
+        now = datetime.datetime.now(datetime.timezone.utc)
+        posts_24h = 0
+        posts_7d = 0
+        unique_senders = set()
+        total_replies = 0
+        text_lengths = []
+
+        for msg in messages:
+            if msg.date:
+                age = now - msg.date.replace(tzinfo=datetime.timezone.utc) if msg.date.tzinfo is None else now - msg.date
+                if age.total_seconds() < 86400:  # 24h
+                    posts_24h += 1
+                if age.total_seconds() < 604800:  # 7d
+                    posts_7d += 1
+
+            # Track unique senders
+            if msg.sender_id:
+                unique_senders.add(msg.sender_id)
+
+            # Count replies
+            if msg.replies and hasattr(msg.replies, "replies"):
+                total_replies += msg.replies.replies or 0
+
+            # Track text lengths (for quality)
+            if msg.text:
+                text_lengths.append(len(msg.text))
+
+        report.posts_last_24h = posts_24h
+        report.posts_last_7d = posts_7d
+        report.unique_commenters = len(unique_senders)
+
+        if len(messages) > 0:
+            report.avg_comments_per_post = total_replies / len(messages)
+
+        if text_lengths:
+            report.avg_comment_length = sum(text_lengths) / len(text_lengths)
+
+        # Promo detection: messages with links but short text
+        promo_count = sum(
+            1 for msg in messages
+            if msg.text and len(msg.text) < 200 and msg.entities
+            and any(
+                hasattr(e, "url") or type(e).__name__ == "MessageEntityUrl"
+                for e in (msg.entities or [])
+            )
+        )
+        if len(messages) > 0:
+            report.promo_post_ratio = promo_count / len(messages)
+
+        # Admin activity: check for admin/creator messages
+        admin_count = 0
+        try:
+            from telethon.tl.functions.channels import GetParticipantRequest
+            from telethon.tl.types import ChannelParticipantAdmin, ChannelParticipantCreator
+            # Check if the entity has admin info in recent messages
+            for msg in messages[:20]:
+                if msg.post:  # Channel posts are always from admin
+                    admin_count += 1
+        except Exception:
+            pass
+        report.admin_posts_last_7d = admin_count
+
+        # Screening questions (Telegram join requests)
+        report.has_screening_questions = getattr(entity, "join_request", False) if hasattr(entity, "join_request") else False
+
+    except ChannelPrivateError:
+        report.error = "Channel is private"
+        report.is_private = True
+    except ChatAdminRequiredError:
+        report.error = "Admin required"
+    except FloodWaitError as e:
+        wait_time = int(e.seconds * 1.2)
+        logger.warning(f"FloodWaitError: waiting {wait_time}s")
+        await asyncio.sleep(wait_time)
+        report.error = f"FloodWait ({e.seconds}s)"
+    except Exception as e:
+        report.error = str(e)
+        logger.warning(f"Error analyzing Telegram group {group_name}: {e}")
+
+    calculate_liveness_score(report)
+    return report
+
+
+# ---------------------------------------------------------------------------
 # Batch analysis
 # ---------------------------------------------------------------------------
 
@@ -302,14 +441,57 @@ async def score_groups_batch(
     proxy: str = None,
     headless: bool = False,
     max_groups: int = 50,
+    telegram_session: str = None,
+    telegram_api_id: int = 0,
+    telegram_api_hash: str = "",
 ) -> list[LivenessReport]:
     """
     Score a batch of groups for liveness.
 
     Facebook groups require a browser with cookies.
+    Telegram groups require a Telethon session.
     """
     reports = []
     facebook_groups = [g for g in groups if g.get("platform") == "facebook"][:max_groups]
+    telegram_groups = [g for g in groups if g.get("platform") == "telegram"][:max_groups]
+
+    # Score Telegram groups (Telethon API)
+    if telegram_groups and telegram_session and telegram_api_id and telegram_api_hash:
+        logger.info(f"Scoring {len(telegram_groups)} Telegram groups via Telethon...")
+        try:
+            from telethon import TelegramClient
+
+            client = TelegramClient(telegram_session, telegram_api_id, telegram_api_hash)
+            await client.connect()
+
+            if not await client.is_user_authorized():
+                logger.error("Telegram session not authorized — skipping Telegram scoring")
+            else:
+                for i, group in enumerate(telegram_groups, 1):
+                    name = group.get("name", "")
+                    url = group.get("url", "")
+                    logger.info(f"  [TG {i}/{len(telegram_groups)}] {name}")
+
+                    report = await analyze_telegram_group(client, url, name)
+                    reports.append(report)
+
+                    logger.info(f"    Liveness: {report.liveness_score}/100 "
+                               f"(activity={report.activity_score:.0f}, "
+                               f"engagement={report.engagement_score:.0f}, "
+                               f"quality={report.quality_score:.0f})")
+
+                    await asyncio.sleep(random.uniform(3, 8))
+
+            await client.disconnect()
+        except ImportError:
+            logger.warning("Telethon not installed — skipping Telegram scoring")
+        except Exception as e:
+            logger.error(f"Telegram scoring failed: {e}")
+    elif telegram_groups:
+        logger.warning(
+            f"Skipping {len(telegram_groups)} Telegram groups — "
+            "no Telethon credentials provided (--telegram-session, --telegram-api-id, --telegram-api-hash)"
+        )
 
     # Score Facebook groups (browser required)
     if facebook_groups and cookies_path:
@@ -432,7 +614,12 @@ def _parse_count(text: str) -> int:
 @click.option("--headless/--no-headless", default=False, help="Run browser headless")
 @click.option("--max-groups", default=50, help="Max groups to score per platform")
 @click.option("--min-score", default=0.0, help="Minimum liveness score to include in output")
-def main(input_file, output, cookies, proxy, headless, max_groups, min_score):
+@click.option("--min-members", default=0, type=int, help="Minimum member count to include in output")
+@click.option("--telegram-session", default=None, help="Telethon session file path (for Telegram scoring)")
+@click.option("--telegram-api-id", default=0, type=int, help="Telegram API ID")
+@click.option("--telegram-api-hash", default="", help="Telegram API hash")
+def main(input_file, output, cookies, proxy, headless, max_groups, min_score, min_members,
+         telegram_session, telegram_api_id, telegram_api_hash):
     """Score discovered groups by liveness/engagement quality."""
 
     with open(input_file) as f:
@@ -453,12 +640,19 @@ def main(input_file, output, cookies, proxy, headless, max_groups, min_score):
             proxy=proxy,
             headless=headless,
             max_groups=max_groups,
+            telegram_session=telegram_session,
+            telegram_api_id=telegram_api_id,
+            telegram_api_hash=telegram_api_hash,
         )
     )
 
     # Filter by min score
     if min_score > 0:
         reports = [r for r in reports if r.liveness_score >= min_score]
+
+    # Filter by min members
+    if min_members > 0:
+        reports = [r for r in reports if r.member_count >= min_members]
 
     # Export
     results = []
