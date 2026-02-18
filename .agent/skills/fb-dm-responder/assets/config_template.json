@@ -1,0 +1,37 @@
+{
+  "accounts": [
+    {
+      "id": "fb_dm_1",
+      "platform": "facebook",
+      "cookies_path": "cookies/fb_dm_1.json",
+      "proxy": "socks5://user:pass@residential.example.com:1080",
+      "max_dms_per_day": 10
+    }
+  ],
+  "rate_limits": {
+    "dm_delay_min": 300,
+    "dm_delay_max": 900,
+    "monitor_interval_min": 1800,
+    "monitor_interval_max": 3600,
+    "max_dms_per_day": 10,
+    "max_followups_per_day": 3
+  },
+  "triggers": {
+    "words_ru": ["хочу", "результат", "интересно", "покажи", "расскажи", "как"],
+    "words_en": ["want", "interested", "show me", "how", "tell me", "demo"]
+  },
+  "followup": {
+    "enabled": true,
+    "delay_hours": 24,
+    "max_followups": 1
+  },
+  "camoufox": {
+    "headless": false,
+    "viewport_width": 1366,
+    "viewport_height": 768
+  },
+  "output": {
+    "directory": "./results",
+    "log_level": "INFO"
+  }
+}

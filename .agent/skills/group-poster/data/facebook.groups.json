@@ -1,0 +1,13 @@
+[
+  {
+    "platform": "facebook",
+    "name": "Example Dentists Chicago",
+    "url": "https://www.facebook.com/groups/example-dentists-chicago",
+    "members": 2340,
+    "privacy": "public",
+    "description": "A community for dental professionals in Chicago area",
+    "discovered_via": "google_dork",
+    "niche_relevance": 0.95,
+    "location_match": true
+  }
+]

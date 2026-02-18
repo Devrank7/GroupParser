@@ -1,0 +1,32 @@
+[
+  {
+    "platform": "facebook",
+    "name": "Small Business Owners - Marketing & Growth",
+    "url": "https://www.facebook.com/groups/smallbusinessmarketinggrowth",
+    "members": 12500,
+    "privacy": "public",
+    "industry": "general",
+    "liveness_score": 78.3,
+    "description": "A community for small business owners to share marketing tips, growth strategies, and support each other."
+  },
+  {
+    "platform": "facebook",
+    "name": "Dental Practice Management",
+    "url": "https://www.facebook.com/groups/dentalpracticemanagement",
+    "members": 8400,
+    "privacy": "private",
+    "industry": "dental",
+    "liveness_score": 65.1,
+    "description": "Dentists and dental practice owners discussing business management, patient acquisition, and practice growth."
+  },
+  {
+    "platform": "facebook",
+    "name": "AI for Business - Automation & Tools",
+    "url": "https://www.facebook.com/groups/aiforbusinesstools",
+    "members": 15200,
+    "privacy": "public",
+    "industry": "general",
+    "liveness_score": 82.7,
+    "description": "Discussion of AI tools, automation strategies, and technology adoption for small and medium businesses."
+  }
+]

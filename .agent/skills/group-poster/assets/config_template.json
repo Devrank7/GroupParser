@@ -1,0 +1,156 @@
+{
+  "_comment": "GroupPoster configuration. Copy to config.json and fill in your values.",
+  "_mode_comment": "Two modes: 'safe' (conservative single-account) or 'aggressive' (multi-account 100+/day). Set active_mode below.",
+
+  "active_mode": "aggressive",
+
+  "accounts": [
+    {
+      "id": "fb_main_1",
+      "platform": "facebook",
+      "cookies_path": "cookies/fb_main_1.json",
+      "proxy": "socks5://user:pass@residential1.example.com:1080",
+      "timezone": "America/New_York",
+      "locale": "en-US",
+      "warmup_level": "aged",
+      "max_posts_per_day": 25,
+      "max_actions_per_session": 150,
+      "notes": "Aged account 6+ months"
+    },
+    {
+      "id": "fb_main_2",
+      "platform": "facebook",
+      "cookies_path": "cookies/fb_main_2.json",
+      "proxy": "socks5://user:pass@residential2.example.com:1080",
+      "timezone": "America/Chicago",
+      "locale": "en-US",
+      "warmup_level": "aged",
+      "max_posts_per_day": 25,
+      "max_actions_per_session": 150,
+      "notes": "Aged account 6+ months"
+    },
+    {
+      "id": "fb_main_3",
+      "platform": "facebook",
+      "cookies_path": "cookies/fb_main_3.json",
+      "proxy": "socks5://user:pass@residential3.example.com:1080",
+      "timezone": "Europe/London",
+      "locale": "en-GB",
+      "warmup_level": "aged",
+      "max_posts_per_day": 25,
+      "max_actions_per_session": 150,
+      "notes": "Aged account 6+ months"
+    },
+    {
+      "id": "fb_main_4",
+      "platform": "facebook",
+      "cookies_path": "cookies/fb_main_4.json",
+      "proxy": "socks5://user:pass@residential4.example.com:1080",
+      "timezone": "Asia/Dubai",
+      "locale": "en-AE",
+      "warmup_level": "aged",
+      "max_posts_per_day": 25,
+      "max_actions_per_session": 150,
+      "notes": "Aged account for Middle East groups"
+    },
+    {
+      "id": "fb_trusted_1",
+      "platform": "facebook",
+      "cookies_path": "cookies/fb_trusted_1.json",
+      "proxy": "socks5://user:pass@residential5.example.com:1080",
+      "timezone": "America/New_York",
+      "locale": "en-US",
+      "warmup_level": "trusted",
+      "max_posts_per_day": 35,
+      "max_actions_per_session": 200,
+      "notes": "Trusted account 1yr+, can push harder"
+    }
+  ],
+
+  "rate_limits": {
+    "_comment": "Aggressive mode: tighter delays but spread across many accounts for 100+/day total",
+    "facebook": {
+      "post_delay_min": 180,
+      "post_delay_max": 360,
+      "batch_size": 4,
+      "batch_rest_min": 600,
+      "batch_rest_max": 1200,
+      "session_rest_hours": 4,
+      "page_load_delay_min": 3.0,
+      "page_load_delay_max": 8.0,
+      "typing_delay_min": 0.04,
+      "typing_delay_max": 0.18
+    }
+  },
+
+  "rate_limits_safe": {
+    "_comment": "Safe mode: conservative limits for single-account or new accounts",
+    "facebook": {
+      "post_delay_min": 300,
+      "post_delay_max": 600,
+      "batch_size": 3,
+      "batch_rest_min": 900,
+      "batch_rest_max": 1800,
+      "session_rest_hours": 6,
+      "page_load_delay_min": 5.0,
+      "page_load_delay_max": 12.0,
+      "typing_delay_min": 0.05,
+      "typing_delay_max": 0.20
+    }
+  },
+
+  "content_spinning": {
+    "enabled": true,
+    "min_uniqueness_score": 0.7,
+    "max_length_words": 150,
+    "use_pain_point_templates": true,
+    "industry_detection": true,
+    "template_rotation": "smart",
+    "_template_rotation_options": "smart (pick best match per group), random (random template), sequential (cycle through all)"
+  },
+
+  "posting": {
+    "max_retries": 2,
+    "retry_delay": 60,
+    "session_warmup_min": 90,
+    "session_warmup_max": 180,
+    "verify_post_timeout": 15,
+    "screenshot_on_error": true,
+    "skip_private_groups": false,
+    "parallel_accounts": true,
+    "max_parallel_sessions": 3,
+    "night_mode": {
+      "enabled": true,
+      "sleep_start_hour": 23,
+      "sleep_end_hour": 7
+    },
+    "daily_target": {
+      "_comment": "Target total posts/day across ALL accounts combined",
+      "facebook": 100
+    }
+  },
+
+  "group_selection": {
+    "_comment": "Filter groups from group-finder results before posting",
+    "min_liveness_score": 50,
+    "min_members": 500,
+    "exclude_nsfw": true,
+    "prefer_private_groups": true,
+    "sort_by": "liveness",
+    "skip_groups_with_admin_approval": false
+  },
+
+  "camoufox": {
+    "headless": false,
+    "viewport_width": 1366,
+    "viewport_height": 768,
+    "block_images": false
+  },
+
+  "output": {
+    "directory": "./results",
+    "log_level": "INFO",
+    "save_variations": true,
+    "daily_report": true
+  }
+}

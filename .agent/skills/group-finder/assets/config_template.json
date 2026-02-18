@@ -1,0 +1,38 @@
+{
+  "_comment": "GroupFinder configuration. Copy to config.json and fill in your keys.",
+
+  "serpapi_key": "",
+  "google_cse_key": "",
+  "google_cse_cx": "",
+
+  "apify_token": "",
+
+  "facebook_cookies_path": "cookies.json",
+  "facebook_headless": true,
+
+  "proxy": null,
+  "proxy_rotation": {
+    "enabled": false,
+    "provider": "brightdata",
+    "proxy_list": []
+  },
+
+  "rate_limits": {
+    "facebook_delay_min": 5.0,
+    "facebook_delay_max": 12.0,
+    "google_delay_min": 2.0,
+    "google_delay_max": 5.0
+  },
+
+  "discovery": {
+    "max_results_per_query": 100,
+    "deep_mode": true,
+    "enrich_metadata": true,
+    "max_enrich": 50
+  },
+
+  "output": {
+    "format": "both",
+    "directory": "./results"
+  }
+}

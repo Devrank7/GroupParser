@@ -1,0 +1,21 @@
+{
+  "_comment": "content-scheduler configuration",
+  "calendar": {
+    "start_date": null,
+    "total_days": 14,
+    "comment_only_days": [1, 2],
+    "posts_per_day_max": 5
+  },
+  "content": {
+    "language": "auto",
+    "include_russian": true,
+    "include_english": true
+  },
+  "integration": {
+    "group_poster_path": "../group-poster/scripts/run_poster.py",
+    "fb_commenter_path": "../fb-commenter/scripts/run_commenter.py"
+  },
+  "output": {
+    "directory": "./results"
+  }
+}

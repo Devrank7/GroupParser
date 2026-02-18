@@ -1,0 +1,59 @@
+{
+  "_comment": "fb-commenter configuration. Copy to config.json and fill in your values.",
+  "accounts": [
+    {
+      "id": "fb_commenter_1",
+      "platform": "facebook",
+      "cookies_path": "cookies/fb_commenter_1.json",
+      "proxy": "socks5://user:pass@residential1.example.com:1080",
+      "timezone": "Asia/Dubai",
+      "locale": "en-US",
+      "warmup_level": "aged",
+      "max_posts_per_day": 12,
+      "max_actions_per_session": 100,
+      "notes": "Commenting account"
+    }
+  ],
+  "rate_limits": {
+    "max_comments_per_day": 12,
+    "comment_delay_min": 900,
+    "comment_delay_max": 1800,
+    "batch_size": 3,
+    "batch_rest_min": 1800,
+    "batch_rest_max": 3600,
+    "session_rest_hours": 6,
+    "page_load_delay_min": 3.0,
+    "page_load_delay_max": 8.0
+  },
+  "scanning": {
+    "max_posts_per_group": 20,
+    "min_relevance_score": 0.3,
+    "skip_posts_older_than_hours": 72,
+    "categories": [
+      "lack_of_clients",
+      "marketing_questions",
+      "ai_automation",
+      "chatbot_questions",
+      "business_problems"
+    ]
+  },
+  "content": {
+    "max_length_words": 80,
+    "min_uniqueness_score": 0.7,
+    "language": "auto"
+  },
+  "posting": {
+    "session_warmup_min": 120,
+    "session_warmup_max": 300,
+    "night_mode": {
+      "enabled": true,
+      "sleep_start_hour": 23,
+      "sleep_end_hour": 7
+    }
+  },
+  "camoufox": {
+    "headless": false,
+    "viewport_width": 1366,
+    "viewport_height": 768
+  }
+}
